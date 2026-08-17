@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TrackFS</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="bulbs">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <div class="header-row">
+        <span class="logo">TRACKFS</span>
+        <span class="tagline">powered by TMDB</span>
+      </div>
+    </header>
+
+    <nav class="tabbar">
+      <button class="tab-btn active" data-tab="home">Home</button>
+      <button class="tab-btn" data-tab="cerca">Cerca</button>
+      <button class="tab-btn" data-tab="diario">Diario</button>
+      <button class="tab-btn" data-tab="watchlist">Da vedere</button>
+      <button class="tab-btn" data-tab="preferiti">Preferiti</button>
+      <button class="tab-btn" data-tab="stats">Statistiche</button>
+    </nav>
+
+    <main id="content" class="content"></main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
