@@ -227,7 +227,7 @@ async function apriDettaglio(tipo, tmdbId) {
   const id = `${tipo}-${tmdbId}`;
   const esistente = library.find(i => i.id === id);
   const elenchiOriginali = liste.filter(l => l.items.some(x => x.key === id)).map(l => l.id);
-  window.scrollTo(0, 0);
+  salvaScrollVista();
 
   if (esistente) {
     const bozza = clone(esistente);
@@ -253,14 +253,14 @@ async function apriDettaglio(tipo, tmdbId) {
   } catch (e) {
     content.innerHTML = `<p class="error-text">Non sono riuscito a caricare i dettagli. Riprova.</p>
       <button class="segment" id="err-back" style="margin-top:10px">← Indietro</button>`;
-    document.getElementById("err-back").onclick = () => { det = null; render(); };
+    document.getElementById("err-back").onclick = () => { det = null; render({ ripristina: true }); };
   }
 }
 
 function tornaIndietro() {
   if (isDirty() && !confirm("Hai modifiche non salvate. Uscire senza salvare?")) return;
   det = null;
-  render();
+  render({ ripristina: true });
 }
 
 function ripristina() {
@@ -305,7 +305,7 @@ function conferma() {
   }
   persist();
   det = null;
-  render();
+  render({ ripristina: true });
   mostraToast("Salvato ✓");
 }
 
@@ -314,7 +314,7 @@ function eliminaVoce() {
   library = library.filter(i => i.id !== det.bozza.id);
   persist();
   det = null;
-  render();
+  render({ ripristina: true });
   mostraToast("Titolo eliminato");
 }
 
@@ -328,8 +328,7 @@ function vaiATab(t) {
   det = null;
   listaAperta = null;
   tab = t;
-  window.scrollTo(0, 0);
-  render();
+  render({ alTop: true });
 }
 
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -345,17 +344,35 @@ function collegaApertura(radice) {
   });
 }
 
-function render() {
+// Posizione nella pagina: restano ferme quando modifichi qualcosa, e tornano dove eri
+// quando esci da un dettaglio (invece di saltare in cima).
+let ultimaVista = "";
+const scrollPerVista = {};
+const chiaveVista = () => (det ? `det:${det.bozza.id}` : `tab:${tab}:${listaAperta || ""}`);
+function salvaScrollVista() {
+  if (ultimaVista) scrollPerVista[ultimaVista] = window.scrollY;
+}
+
+function render(opz) {
+  const o = opz || {};
+  const nuova = chiaveVista();
+  const y = window.scrollY;
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab && !det));
-  if (det) return renderDettaglio();
-  if (tab === "home") renderHome();
+  if (det) renderDettaglio();
+  else if (tab === "home") renderHome();
   else if (tab === "cerca") renderCerca();
-  else if (tab === "diario") renderDiario();
+  else if (tab === "visti") renderVisti();
   else if (tab === "watchlist") renderWatchlist();
   else if (tab === "preferiti") renderPreferiti();
   else if (tab === "consigliati") renderConsigliati();
   else if (tab === "elenchi") renderElenchi();
   else if (tab === "stats") renderStats();
+
+  if (o.alTop) window.scrollTo(0, 0);
+  else if (nuova === ultimaVista) window.scrollTo(0, y);
+  else if (o.ripristina && scrollPerVista[nuova] !== undefined) window.scrollTo(0, scrollPerVista[nuova]);
+  else window.scrollTo(0, 0);
+  ultimaVista = nuova;
 }
 
 // ====== Componenti di visualizzazione condivisi ======
@@ -388,52 +405,76 @@ function stubRow(i) {
 
 const dataOrdine = i => i.dataCompletamento || i.dataAggiunta || "";
 
-// Raggruppa per tipo (Film / Serie TV) e, dentro ciascuno, per categoria
-function gruppiHtml(items) {
+// Quali menu a tendina (categorie) sono aperti: resta valido mentre navighi nell'app
+const gruppiAperti = new Set();
+
+// Raggruppa per tipo (Film / Serie TV) e, dentro ciascuno, per categoria in menu a tendina
+function gruppiHtml(items, ambito) {
   let html = "";
   [["film", "🎬 Film"], ["serie", "📺 Serie TV"]].forEach(([tipo, etichetta]) => {
     const di = items.filter(i => i.tipo === tipo);
     if (!di.length) return;
     const perCat = {};
-    di.forEach(i => { (perCat[categoriaPrimaria(i)] = perCat[categoriaPrimaria(i)] || []).push(i); });
+    di.forEach(i => { const c = categoriaPrimaria(i); (perCat[c] = perCat[c] || []).push(i); });
     const cats = Object.keys(perCat).sort((a, b) => a === "Altro" ? 1 : b === "Altro" ? -1 : a.localeCompare(b, "it"));
     html += `<div class="group-type"><h3 class="group-title">${etichetta} <span>(${di.length})</span></h3>`;
     cats.forEach(c => {
       const lista = perCat[c].sort((a, b) => dataOrdine(b).localeCompare(dataOrdine(a)));
-      html += `<div class="group-cat-title">${escapeHtml(c)} <span>(${lista.length})</span></div>${lista.map(stubRow).join("")}`;
+      const chiave = `${ambito}|${tipo}|${c}`;
+      html += `
+        <details class="cat-menu" data-gruppo="${escapeHtml(chiave)}" ${gruppiAperti.has(chiave) ? "open" : ""}>
+          <summary><span class="cat-nome">${escapeHtml(c)}</span><span class="cat-count">${lista.length}</span></summary>
+          <div class="cat-body">${lista.map(stubRow).join("")}</div>
+        </details>`;
     });
     html += `</div>`;
   });
   return html;
 }
 
-function renderListaGruppi(items, titoloVuoto, bodyVuoto) {
+function collegaGruppi(radice) {
+  radice.querySelectorAll("details[data-gruppo]").forEach(d => {
+    d.addEventListener("toggle", () => {
+      if (d.open) gruppiAperti.add(d.dataset.gruppo); else gruppiAperti.delete(d.dataset.gruppo);
+    });
+  });
+}
+
+function renderListaGruppi(items, ambito, titoloVuoto, bodyVuoto) {
   if (!items.length) {
     content.innerHTML = `<p class="hint"><strong>${titoloVuoto}</strong><br/>${bodyVuoto}</p>`;
     return;
   }
-  content.innerHTML = gruppiHtml(items);
+  content.innerHTML = gruppiHtml(items, ambito);
   collegaApertura(content);
+  collegaGruppi(content);
 }
 
-function renderDiario() {
+function renderVisti() {
   renderListaGruppi(
     library.filter(i => i.stato === "completato" || i.stato === "in_corso"),
-    "Il sipario è ancora chiuso", "Segna un film o una serie come visti per vederli qui."
+    "visti", "Il sipario è ancora chiuso", "Segna un film o una serie come visti per vederli qui."
+  );
+}
+
+function renderWatchlist() {
+  renderListaGruppi(
+    library.filter(i => i.stato === "watchlist"),
+    "watchlist", "Lista vuota", "Aggiungi un titolo dalla Home, dai consigliati o dalla ricerca."
   );
 }
 
 function renderPreferiti() {
   renderListaGruppi(
     library.filter(i => i.preferito),
-    "Nessun preferito", "Tocca il cuore nel dettaglio di un titolo e conferma."
+    "preferiti", "Nessun preferito", "Tocca il cuore nel dettaglio di un titolo e conferma."
   );
 }
 
 // ====== HOME ======
-let homeItems = null, homeLoading = false, homeError = "";
 let mustItems = null, mustLoading = false, mustError = "";
 let indecisoItem = null, indecisoLoading = false, indecisoError = "";
+const suggeriti = { pool: null, loading: false, error: "" };
 
 function renderHome() {
   content.innerHTML = `
@@ -443,17 +484,18 @@ function renderHome() {
     <div class="section-header" style="margin-top:22px;"><span>🎲</span><span class="section-title">Indeciso?</span></div>
     <div id="indeciso-area"></div>
 
-    <div class="section-header" style="margin-top:22px; justify-content:space-between;">
-      <div style="display:flex; align-items:center; gap:6px;"><span>✨</span><span class="section-title">Popolari ora</span></div>
-      <button class="segment" id="refresh-home-btn" style="flex:none; padding:6px 12px; font-size:11.5px;">🔀 Aggiorna</button>
+    <div class="section-header" style="margin-top:24px; justify-content:space-between;">
+      <div style="display:flex; align-items:center; gap:8px;"><span>🍿</span><span class="section-title">30 film da vedere</span></div>
+      <button class="segment" id="rimescola-btn" style="flex:none; padding:6px 12px; font-size:11.5px;">🔀 Rimescola</button>
     </div>
-    <div id="home-area"></div>
+    <p class="sub-hint">Film molto apprezzati dal pubblico: non compaiono quelli che hai già visto o che hai già in lista.</p>
+    <div id="suggeriti-area"></div>
   `;
-  document.getElementById("refresh-home-btn").onclick = () => caricaHome(true);
+  document.getElementById("rimescola-btn").onclick = () => caricaSuggeriti(true);
   if (mustItems) renderMustArea(); else caricaMust();
   renderIndecisoArea();
   if (!indecisoItem) caricaIndeciso();
-  if (homeItems && !homeLoading) renderHomeArea(); else caricaHome();
+  if (suggeriti.pool) renderSuggeritiArea(); else caricaSuggeriti();
 }
 
 async function caricaMust() {
@@ -510,23 +552,25 @@ function renderIndecisoArea() {
   document.getElementById("indeciso-shuffle").onclick = caricaIndeciso;
 }
 
-async function caricaHome(forza) {
-  if (homeLoading) return;
-  homeLoading = true; homeError = "";
-  if (forza) homeItems = null;
-  renderHomeArea();
-  try { homeItems = (await api("/api/home")).risultati || []; }
-  catch (e) { homeError = "Non sono riuscito a caricare i titoli in evidenza."; }
-  finally { homeLoading = false; renderHomeArea(); }
+async function caricaSuggeriti(forza) {
+  if (suggeriti.loading) return;
+  suggeriti.loading = true; suggeriti.error = "";
+  if (forza) suggeriti.pool = null;
+  renderSuggeritiArea();
+  try { suggeriti.pool = (await api("/api/da-vedere")).risultati || []; }
+  catch (e) { suggeriti.error = "Non sono riuscito a caricare i film da vedere."; }
+  finally { suggeriti.loading = false; renderSuggeritiArea(); }
 }
 
-function renderHomeArea() {
-  const area = document.getElementById("home-area");
+function renderSuggeritiArea() {
+  const area = document.getElementById("suggeriti-area");
   if (!area) return;
-  if (homeLoading && !homeItems) { area.innerHTML = `<p class="hint">Carico titoli in evidenza…</p>`; return; }
-  if (homeError) { area.innerHTML = `<p class="error-text">${homeError}</p>`; return; }
-  if (!homeItems || !homeItems.length) { area.innerHTML = `<p class="hint">Nessun titolo disponibile al momento.</p>`; return; }
-  area.innerHTML = `<div class="grid">${homeItems.map(r => posterCardHtml(r)).join("")}</div>`;
+  if (suggeriti.loading && !suggeriti.pool) { area.innerHTML = `<p class="hint">Carico i film…</p>`; return; }
+  if (suggeriti.error) { area.innerHTML = `<p class="error-text">${suggeriti.error}</p>`; return; }
+  const esclusi = new Set(library.filter(i => ["completato", "in_corso", "watchlist"].includes(i.stato)).map(i => i.id));
+  const lista = (suggeriti.pool || []).filter(r => !esclusi.has(`film-${r.id}`)).slice(0, 30);
+  if (!lista.length) { area.innerHTML = `<p class="hint">Nessun film da proporre al momento. Prova a rimescolare.</p>`; return; }
+  area.innerHTML = `<div class="grid">${lista.map(r => posterCardHtml(r)).join("")}</div>`;
   collegaApertura(area);
 }
 
@@ -624,48 +668,6 @@ function renderRisultatiRicerca() {
   collegaApertura(area);
   const altriBtn = document.getElementById("altri-btn");
   if (altriBtn) altriBtn.onclick = () => { if (!ricerca.loading) eseguiRicerca(true); };
-}
-
-// ====== DA VEDERE: la tua lista + 30 film consigliati da guardare ======
-const suggeriti = { pool: null, loading: false, error: "" };
-
-function renderWatchlist() {
-  const mie = library.filter(i => i.stato === "watchlist");
-  content.innerHTML = `
-    <div class="section-header"><span>🔖</span><span class="section-title">La tua lista (${mie.length})</span></div>
-    ${mie.length ? gruppiHtml(mie) : `<p class="hint" style="padding:12px 10px 22px">Ancora nessun titolo. Aggiungili dalla ricerca, dalla Home o da qui sotto.</p>`}
-
-    <div class="section-header" style="margin-top:24px; justify-content:space-between;">
-      <div style="display:flex; align-items:center; gap:8px;"><span>🍿</span><span class="section-title">30 film da vedere</span></div>
-      <button class="segment" id="rimescola-btn" style="flex:none; padding:6px 12px; font-size:11.5px;">🔀 Rimescola</button>
-    </div>
-    <p class="sub-hint">Film molto apprezzati dal pubblico: non compaiono quelli che hai già visto o che hai già in lista.</p>
-    <div id="suggeriti-area"></div>`;
-  collegaApertura(content);
-  document.getElementById("rimescola-btn").onclick = () => caricaSuggeriti(true);
-  if (suggeriti.pool) renderSuggeritiArea(); else caricaSuggeriti();
-}
-
-async function caricaSuggeriti(forza) {
-  if (suggeriti.loading) return;
-  suggeriti.loading = true; suggeriti.error = "";
-  if (forza) suggeriti.pool = null;
-  renderSuggeritiArea();
-  try { suggeriti.pool = (await api("/api/da-vedere")).risultati || []; }
-  catch (e) { suggeriti.error = "Non sono riuscito a caricare i film da vedere."; }
-  finally { suggeriti.loading = false; renderSuggeritiArea(); }
-}
-
-function renderSuggeritiArea() {
-  const area = document.getElementById("suggeriti-area");
-  if (!area) return;
-  if (suggeriti.loading && !suggeriti.pool) { area.innerHTML = `<p class="hint">Carico i film…</p>`; return; }
-  if (suggeriti.error) { area.innerHTML = `<p class="error-text">${suggeriti.error}</p>`; return; }
-  const esclusi = new Set(library.filter(i => ["completato", "in_corso", "watchlist"].includes(i.stato)).map(i => i.id));
-  const lista = (suggeriti.pool || []).filter(r => !esclusi.has(`film-${r.id}`)).slice(0, 30);
-  if (!lista.length) { area.innerHTML = `<p class="hint">Nessun film da proporre al momento. Prova a rimescolare.</p>`; return; }
-  area.innerHTML = `<div class="grid">${lista.map(r => posterCardHtml(r)).join("")}</div>`;
-  collegaApertura(area);
 }
 
 // ====== CONSIGLIATI (in base ai titoli visti) ======
@@ -793,7 +795,7 @@ function renderElenchi() {
   document.getElementById("crea-elenco-btn").onclick = crea;
   input.addEventListener("keydown", e => { if (e.key === "Enter") crea(); });
   content.querySelectorAll("[data-elenco]").forEach(el => {
-    el.onclick = () => { listaAperta = el.dataset.elenco; render(); };
+    el.onclick = () => { salvaScrollVista(); listaAperta = el.dataset.elenco; render(); };
   });
 }
 
@@ -822,7 +824,7 @@ function renderElencoAperto() {
           </div>`).join("")}</div>`
       : `<p class="hint">Elenco vuoto. Apri un film o una serie e aggiungilo da "Elenchi personalizzati".</p>`}`;
   collegaApertura(content);
-  document.getElementById("elenco-back").onclick = () => { listaAperta = null; render(); };
+  document.getElementById("elenco-back").onclick = () => { listaAperta = null; render({ ripristina: true }); };
   document.getElementById("rinomina-elenco").onclick = () => {
     const nuovo = prompt("Nuovo nome dell'elenco:", l.nome);
     if (nuovo === null) return;
@@ -834,7 +836,7 @@ function renderElencoAperto() {
   document.getElementById("elimina-elenco").onclick = () => {
     if (!confirm(`Eliminare l'elenco "${l.nome}"? I titoli non verranno cancellati dalla tua libreria.`)) return;
     liste = liste.filter(x => x.id !== l.id);
-    salvaListe(); listaAperta = null; render(); mostraToast("Elenco eliminato");
+    salvaListe(); listaAperta = null; render({ ripristina: true }); mostraToast("Elenco eliminato");
   };
   content.querySelectorAll("[data-rimuovi]").forEach(el => {
     el.onclick = ev => {
@@ -1084,16 +1086,16 @@ function calcolaStats() {
   const film = completati.filter(i => i.tipo === "film").length;
   const serie = completati.filter(i => i.tipo === "serie").length;
   const minutiFilm = completati.filter(i => i.tipo === "film").reduce((a, i) => a + (i.durata || DURATA_MEDIA_FILM_MIN), 0);
-  const minutiEpisodi = library.reduce((a, i) => {
+  const minutiSerie = library.reduce((a, i) => {
     if (!i.stagioni) return a;
     return a + i.stagioni.reduce((x, s) => x + s.episodi.filter(e => e.visto).reduce((y, e) => y + (e.durata || i.durata || DURATA_MEDIA_EPISODIO_MIN), 0), 0);
   }, 0);
   const conVoto = completati.filter(i => i.valutazione > 0);
   return {
-    film, serie,
+    film, serie, minutiFilm, minutiSerie,
     totale: completati.length,
     preferiti: library.filter(i => i.preferito).length,
-    oreTotali: (minutiFilm + minutiEpisodi) / 60,
+    oreTotali: (minutiFilm + minutiSerie) / 60,
     media: conVoto.length ? conVoto.reduce((a, i) => a + i.valutazione, 0) / conVoto.length : 0,
   };
 }
@@ -1103,8 +1105,58 @@ function formatOre(ore) {
   return h < 24 ? `${h} h` : `${Math.floor(h / 24)}g ${h % 24}h`;
 }
 
+function formatDurata(minuti) {
+  const h = Math.floor(minuti / 60);
+  const m = Math.round(minuti % 60);
+  if (h === 0) return `${m} min`;
+  if (h < 24) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${Math.floor(h / 24)}g ${h % 24}h`;
+}
+
+// Grafico a torta in SVG: ogni "fetta" è { etichetta, valore, colore }
+function tortaSvg(fette, descrizione) {
+  const attive = fette.filter(f => f.valore > 0);
+  const tot = attive.reduce((a, f) => a + f.valore, 0);
+  if (!tot) return "";
+  const cx = 80, cy = 80, r = 72;
+  let corpo = "";
+  if (attive.length === 1) {
+    corpo = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${attive[0].colore}"></circle>`;
+  } else {
+    let ang = -Math.PI / 2;
+    attive.forEach(f => {
+      const a = (f.valore / tot) * 2 * Math.PI;
+      const x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang);
+      ang += a;
+      const x2 = cx + r * Math.cos(ang), y2 = cy + r * Math.sin(ang);
+      corpo += `<path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${a > Math.PI ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" fill="${f.colore}" stroke="#14121f" stroke-width="2"></path>`;
+    });
+  }
+  return `<svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(descrizione)}">${corpo}</svg>`;
+}
+
 function renderStats() {
   const s = calcolaStats();
+  const fette = [
+    { etichetta: "Film", valore: s.minutiFilm, colore: "#e8b23d" },
+    { etichetta: "Serie TV", valore: s.minutiSerie, colore: "#4f9b8a" },
+  ];
+  const totMin = s.minutiFilm + s.minutiSerie;
+  const descr = `Ore guardate: ${fette.map(f => `${f.etichetta} ${formatDurata(f.valore)}`).join(", ")}`;
+  const torta = totMin > 0
+    ? `<div class="pie-wrap">
+        ${tortaSvg(fette, descr)}
+        <div class="pie-legend">
+          ${fette.map(f => `
+            <div class="pie-row">
+              <span class="pie-dot" style="background:${f.colore}"></span>
+              <span class="pie-label">${f.etichetta}</span>
+              <span class="pie-val">${formatDurata(f.valore)} · ${Math.round((f.valore / totMin) * 100)}%</span>
+            </div>`).join("")}
+        </div>
+      </div>`
+    : `<p class="sub-hint" style="margin:8px 0 0">Segna qualche titolo come visto (o qualche episodio) per vedere il grafico.</p>`;
+
   content.innerHTML = `
     <div class="stat-grid">
       <div class="stat-card"><span class="stat-value">${s.totale}</span><p class="stat-label">Titoli completati</p></div>
@@ -1117,6 +1169,10 @@ function renderStats() {
       <span class="stat-value" style="color:var(--gold)">${formatOre(s.oreTotali)}</span>
     </div>
     <div class="stat-wide">
+      <p class="stat-label">Ore guardate: film e serie TV (stima)</p>
+      ${torta}
+    </div>
+    <div class="stat-wide">
       <p class="stat-label">Valutazione media</p>
       ${stelle(Math.round(s.media), 20)}
     </div>
@@ -1125,7 +1181,7 @@ function renderStats() {
       <button class="danger-btn" id="reset-btn">Cancella tutti i dati salvati</button>
     </div>`;
   document.getElementById("reset-btn").onclick = () => {
-    if (confirm("Sicuro? Verranno rimossi diario, da vedere, preferiti, note ed elenchi personalizzati.")) {
+    if (confirm("Sicuro? Verranno rimossi titoli visti, da vedere, preferiti, note ed elenchi personalizzati.")) {
       library = []; liste = [];
       persist(); salvaListe();
       render();
