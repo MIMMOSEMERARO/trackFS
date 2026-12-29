@@ -14,9 +14,24 @@ if (!TMDB_TOKEN || TMDB_TOKEN === "incolla_qui_il_tuo_token") {
   console.warn("   Le richieste a TMDB falliranno finché non lo imposti.\n");
 }
 
-// Render (e simili) mettono un "proxy" davanti all'app: senza questa riga tutti i visitatori
+// Render (e simili) mettono uno o più "proxy" davanti all'app: senza questa riga tutti i visitatori
 // sembrerebbero avere lo stesso indirizzo IP e condividerebbero lo stesso limite di richieste.
-app.set("trust proxy", 1);
+// Ci fidiamo solo degli indirizzi interni (rete privata) e prendiamo il primo indirizzo pubblico
+// della catena: così funziona qualunque sia il numero di passaggi interni e un visitatore
+// non può falsificare il proprio IP scrivendo un'intestazione X-Forwarded-For.
+app.set("trust proxy", "loopback, linklocal, uniquelocal");
+
+// Segnalazione (solo nei log del server, senza scrivere indirizzi): se dietro al proxy vediamo ancora
+// un indirizzo interno, il limite di richieste sarebbe condiviso da tutti e va rivisto.
+let avvisoIpInterno = false;
+app.use((req, res, next) => {
+  if (!avvisoIpInterno && req.headers["x-forwarded-for"] &&
+      /^(::ffff:)?(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^(::1|f[cd])/i.test(req.ip || "")) {
+    avvisoIpInterno = true;
+    console.warn("⚠️  Gli indirizzi dei visitatori risultano interni: controlla la configurazione 'trust proxy'.");
+  }
+  next();
+});
 
 // --- Protezioni di base ---
 app.use(helmet({
@@ -25,8 +40,8 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      fontSrc: ["'self'"],
       imgSrc: ["'self'", "data:", "https://image.tmdb.org"],
       connectSrc: ["'self'"],
       objectSrc: ["'none'"],
@@ -39,7 +54,7 @@ app.use(helmet({
 // Limite di richieste per visitatore, per proteggere le tue risorse e la quota TMDB da abusi.
 const limiterApi = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: Math.min(Math.max(parseInt(process.env.RATE_LIMIT_MAX, 10) || 300, 1), 5000),
   standardHeaders: true,
   legacyHeaders: false,
   message: { errore: "Troppe richieste, riprova tra qualche minuto." },
