@@ -29,6 +29,10 @@ let library = leggi(STORAGE_KEY, [])
   .map(i => ({ stagioni: [], categorie: [], ...i }));
 let liste = leggi(LISTE_KEY, []).filter(l => l && l.id && Array.isArray(l.items));
 
+// TMDB consente di conservare i suoi dati per al massimo 6 mesi: li riscarichiamo ben prima.
+const GIORNI_AGGIORNAMENTO = 45;
+const MS_GIORNO = 24 * 3600 * 1000;
+
 const persist = () => scrivi(STORAGE_KEY, library);
 const salvaListe = () => scrivi(LISTE_KEY, liste);
 
@@ -135,6 +139,7 @@ function creaVoce(d) {
     voto: d.voto || null,
     overview: d.overview || "",
     trailer: d.trailer || null,
+    agg: Date.now(),
     stato: "nessuno",
     preferito: false,
     valutazione: 0,
@@ -173,6 +178,14 @@ function applicaDatiApi(item, d) {
     });
     item.stagioni.sort((a, b) => a.numero - b.numero);
   }
+  // Titoli e durate degli episodi troppo vecchi vengono eliminati: si riscaricano aprendo la stagione
+  (item.stagioni || []).forEach(st => {
+    if (st.episodiCaricati && (!st.agg || Date.now() - st.agg > GIORNI_AGGIORNAMENTO * MS_GIORNO)) {
+      st.episodiCaricati = false;
+      st.episodi.forEach(e => { e.titolo = null; e.durata = null; });
+    }
+  });
+  item.agg = Date.now();
 }
 
 function firmaMeta(item) {
@@ -289,7 +302,7 @@ function conferma() {
     const dentro = l.items.some(x => x.key === b.id);
     const voglio = det.elenchiSel.includes(l.id);
     if (voglio && !dentro) {
-      l.items.push({ key: b.id, tmdbId: b.tmdbId, tipo: b.tipo, titolo: b.titolo, anno: b.anno, poster: b.poster });
+      l.items.push({ key: b.id, tmdbId: b.tmdbId, tipo: b.tipo, titolo: b.titolo, anno: b.anno, poster: b.poster, agg: b.agg || Date.now() });
     }
     if (!voglio && dentro) l.items = l.items.filter(x => x.key !== b.id);
   });
@@ -1066,7 +1079,7 @@ async function caricaEpisodi(sIdx) {
       return { numero: e.numero, titolo: e.titolo || null, durata: e.durata || null, visto: !!(prec && prec.visto) };
     });
     if (!nuovi.length) throw new Error("vuoto");
-    b.stagioni[sIdx] = { ...attuale, episodi: nuovi, episodiCaricati: true };
+    b.stagioni[sIdx] = { ...attuale, episodi: nuovi, episodiCaricati: true, agg: Date.now() };
   } catch (e) {
     errore = "Non sono riuscito a recuperare gli episodi di questa stagione.";
   }
@@ -1190,5 +1203,49 @@ function renderStats() {
   };
 }
 
+// ====== Aggiornamento dei dati TMDB salvati ======
+// All'apertura riscarichiamo (poche alla volta) i titoli con dati più vecchi di 45 giorni.
+// Le tue scelte (stato, voto, note, episodi visti, elenchi) non vengono toccate.
+async function aggiornaDatiVecchi() {
+  const soglia = Date.now() - GIORNI_AGGIORNAMENTO * MS_GIORNO;
+  const eta = new Map(); // chiave titolo -> data dei dati (0 = mai aggiornati)
+  const segna = (key, agg) => eta.set(key, Math.min(eta.has(key) ? eta.get(key) : Infinity, agg || 0));
+  library.forEach(i => { if (!i.agg || i.agg < soglia) segna(i.id, i.agg); });
+  liste.forEach(l => l.items.forEach(x => { if (!x.agg || x.agg < soglia) segna(x.key, x.agg); }));
+  const chiavi = [...eta.entries()].sort((a, b) => a[1] - b[1]).slice(0, 12).map(e => e[0]);
+
+  for (const key of chiavi) {
+    const [tipo, id] = key.split("-");
+    if (!/^\d+$/.test(id || "") || (tipo !== "film" && tipo !== "serie")) continue;
+    try {
+      const d = await api(tipo === "serie" ? `/api/tv/${id}` : `/api/movie/${id}`);
+      const voce = library.find(i => i.id === key);
+      if (voce) applicaDatiApi(voce, d);
+      liste.forEach(l => l.items.forEach(x => {
+        if (x.key === key) { x.titolo = d.titolo || x.titolo; x.anno = d.anno || x.anno; x.poster = d.poster || x.poster; x.agg = Date.now(); }
+      }));
+    } catch (e) { /* riproveremo alla prossima apertura */ }
+    await new Promise(r => setTimeout(r, 500));
+  }
+  if (chiavi.length) { persist(); salvaListe(); }
+}
+
 // ====== Avvio ======
 render();
+setTimeout(aggiornaDatiVecchi, 2500);
+
+// Logo TMDB: se tra i file del sito c'è "tmdb-logo.svg" (o .png), compare accanto ai crediti
+(function caricaLogoTmdb() {
+  const box = document.getElementById("tmdb-logo-box");
+  if (!box) return;
+  const prova = nomi => {
+    if (!nomi.length) return;
+    const img = new Image();
+    img.alt = "TMDB";
+    img.className = "tmdb-logo";
+    img.onload = () => box.appendChild(img);
+    img.onerror = () => prova(nomi.slice(1));
+    img.src = nomi[0];
+  };
+  prova(["/tmdb-logo.svg", "/tmdb-logo.png"]);
+})();

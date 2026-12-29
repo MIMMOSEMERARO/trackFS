@@ -3,7 +3,21 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>TrackFS</title>
+<title>TrackFS – tieni traccia di film e serie TV</title>
+<meta name="description" content="TrackFS è l'app gratuita per tenere traccia dei film e delle serie TV che hai visto, di quelli da vedere e dei tuoi preferiti. Episodi, trailer, elenchi personalizzati, statistiche e consigli." />
+<meta name="robots" content="index, follow" />
+<meta name="theme-color" content="#14121f" />
+<link rel="canonical" href="https://trackfs.onrender.com/" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="TrackFS" />
+<meta property="og:locale" content="it_IT" />
+<meta property="og:url" content="https://trackfs.onrender.com/" />
+<meta property="og:title" content="TrackFS – tieni traccia di film e serie TV" />
+<meta property="og:description" content="Segna i film e le serie TV che hai visto, crea la tua lista da vedere, scopri nuovi titoli e guarda le statistiche." />
+<meta name="twitter:card" content="summary" />
+
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -13,8 +27,8 @@
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
       </div>
       <div class="header-row">
-        <span class="logo">TRACKFS</span>
-        <span class="tagline">powered by TMDB</span>
+        <h1 class="logo">TRACKFS</h1>
+        <span class="tagline">dati da TMDB</span>
       </div>
     </header>
 
@@ -29,7 +43,20 @@
       <button class="tab-btn" data-tab="stats">Statistiche</button>
     </nav>
 
-    <main id="content" class="content"></main>
+    <main id="content" class="content">
+      <p class="hint">
+        TrackFS è l'app gratuita per tenere traccia di film e serie TV: segna ciò che hai visto,
+        crea la tua lista da vedere, salva i preferiti, organizza elenchi personalizzati,
+        guarda i trailer e scopri nuovi titoli.
+      </p>
+      <noscript><p class="hint">Per usare TrackFS è necessario abilitare JavaScript nel browser.</p></noscript>
+    </main>
+
+    <footer class="footer">
+      <div id="tmdb-logo-box" class="tmdb-logo-box"></div>
+      <p><strong>Crediti</strong> · This product uses the TMDB API but is not endorsed or certified by TMDB.
+        Dati e immagini da <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>.<br /><a href="/privacy.html">Informativa privacy</a></p>
+    </footer>
   </div>
 
   <script src="app.js"></script>
